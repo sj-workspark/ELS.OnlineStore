@@ -60,10 +60,9 @@ function backToPaystack() {
 // ============================================================================
 
 async function payWithPaystack() {
-  const token = localStorage.getItem('els_token');
+  if (!requireAuthentication('payment')) return;
+  const token = getAuthToken();
   if (!token) {
-    alert('Please login first');
-    goTo('login');
     return;
   }
 
@@ -151,10 +150,9 @@ async function payWithPaystack() {
 // ============================================================================
 
 async function initializeGooglePay() {
-  const token = localStorage.getItem('els_token');
+  if (!requireAuthentication('payment')) return;
+  const token = getAuthToken();
   if (!token) {
-    alert('Please login first');
-    goTo('login');
     return;
   }
 
@@ -247,7 +245,11 @@ async function initializeGooglePay() {
 
 async function processGooglePayment(paymentData, reference) {
   try {
-    const token = localStorage.getItem('els_token');
+    const token = getAuthToken();
+    if (!token) {
+      requireAuthentication('payment');
+      return;
+    }
     
     // Verify Google Pay payment on backend
     const verifyRes = await fetch((window.API_BASE || 'http://localhost:8001/api') + '/payment/verify-google-pay', {
@@ -283,10 +285,9 @@ async function processGooglePayment(paymentData, reference) {
 // ============================================================================
 
 async function confirmCashOnDelivery() {
-  const token = localStorage.getItem('els_token');
+  if (!requireAuthentication('payment')) return;
+  const token = getAuthToken();
   if (!token) {
-    alert('Please login first');
-    goTo('login');
     return;
   }
 
@@ -361,8 +362,9 @@ async function confirmCashOnDelivery() {
 // ============================================================================
 
 async function verifyPayment(method, reference) {
+  if (!requireAuthentication('payment')) return;
   try {
-    const token = localStorage.getItem('els_token');
+    const token = getAuthToken();
     const res = await fetch((window.API_BASE || 'http://localhost:8001/api') + '/payment/callback', {
       method: 'POST',
       headers: {
@@ -395,7 +397,7 @@ async function verifyPayment(method, reference) {
 // ============================================================================
 
 async function loadPaymentPage() {
-  const token = localStorage.getItem('els_token');
+  const token = getAuthToken();
   
   if (token) {
     try {

@@ -7,7 +7,7 @@
 class APIClient {
   constructor(baseUrl = null) {
     this.baseUrl = baseUrl || window.API_BASE || 'http://localhost:8001/api';
-    this.token = localStorage.getItem('els_token');
+    this.token = localStorage.getItem('els_token') || sessionStorage.getItem('els_token');
     this.defaultHeaders = {
       'Content-Type': 'application/json',
     };
@@ -27,7 +27,7 @@ class APIClient {
    * Get stored token
    */
   getToken() {
-    return this.token || localStorage.getItem('els_token');
+    return this.token || localStorage.getItem('els_token') || sessionStorage.getItem('els_token');
   }
 
   /**
@@ -36,6 +36,7 @@ class APIClient {
   clearToken() {
     this.token = null;
     localStorage.removeItem('els_token');
+    sessionStorage.removeItem('els_token');
   }
 
   /**

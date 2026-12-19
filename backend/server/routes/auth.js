@@ -2,9 +2,12 @@ const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const { OAuth2Client } = require('google-auth-library');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
 const JWT_EXPIRE = process.env.JWT_EXPIRE || '7d';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 
 // In-memory OTP store (use Redis in production)
 const otpStore = new Map();
@@ -15,6 +18,97 @@ function generateOTP() {
 
 router.get('/', (req, res) => {
   res.json({ success: true, message: 'Auth route active' });
+});
+
+router.get('/google/config', (req, res) => {
+  if (!GOOGLE_CLIENT_ID) {
+    return res.status(503).json({
+      success: false,
+      message: 'Google sign-in is not configured. Add GOOGLE_CLIENT_ID to the project-root .env file and restart the backend.'
+    });
+  }
+
+  res.json({ success: true, clientId: GOOGLE_CLIENT_ID });
+});
+
+router.post('/google', async (req, res) => {
+  if (!GOOGLE_CLIENT_ID) {
+    return res.status(503).json({
+      success: false,
+      message: 'Google sign-in is not configured. Add GOOGLE_CLIENT_ID to the project-root .env file and restart the backend.'
+    });
+  }
+
+  const { credential, role } = req.body;
+  if (typeof credential !== 'string' || !credential) {
+    return res.status(400).json({ success: false, message: 'Google credential is required' });
+  }
+
+  let payload;
+  try {
+    const ticket = await new OAuth2Client(GOOGLE_CLIENT_ID).verifyIdToken({
+      idToken: credential,
+      audience: GOOGLE_CLIENT_ID
+    });
+    payload = ticket.getPayload();
+  } catch (err) {
+    return res.status(401).json({ success: false, message: 'Google sign-in could not be verified' });
+  }
+
+  if (!payload?.sub || !payload.email || payload.email_verified !== true) {
+    return res.status(401).json({ success: false, message: 'A verified Google email is required' });
+  }
+
+  try {
+    const email = payload.email.toLowerCase();
+    let user = await User.findOne({ googleId: payload.sub });
+
+    if (!user) {
+      user = await User.findOne({ email });
+      if (user?.googleId && user.googleId !== payload.sub) {
+        return res.status(409).json({ success: false, message: 'This email is linked to a different Google account' });
+      }
+
+      if (user) {
+        user.googleId = payload.sub;
+        if (!user.avatar && payload.picture) user.avatar = payload.picture;
+        await user.save();
+      } else {
+        user = await User.create({
+          name: payload.name || email.split('@')[0],
+          email,
+          password: crypto.randomBytes(32).toString('hex'),
+          googleId: payload.sub,
+          provider: 'google',
+          role: role === 'delivery' ? 'delivery' : 'buyer',
+          avatar: payload.picture || ''
+        });
+      }
+    }
+
+    const token = jwt.sign(
+      { userId: user._id, email: user.email, name: user.name, role: user.role },
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRE }
+    );
+
+    res.json({
+      success: true,
+      message: 'Google sign-in successful',
+      token,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        region: user.region,
+        provider: user.provider
+      }
+    });
+  } catch (err) {
+    console.error('Google login error:', err);
+    res.status(500).json({ success: false, message: 'Server error during Google sign-in' });
+  }
 });
 
 // Register User
@@ -49,7 +143,7 @@ router.post('/register', async (req, res) => {
     });
     await user.save();
 
-    const token = jwt.sign({ userId: user._id, email: user.email, name: user.name }, JWT_SECRET, { expiresIn: JWT_EXPIRE });
+    const token = jwt.sign({ userId: user._id, email: user.email, name: user.name, role: user.role }, JWT_SECRET, { expiresIn: JWT_EXPIRE });
 
     res.status(201).json({
       success: true, message: 'User registered successfully', token,
@@ -64,7 +158,7 @@ router.post('/register', async (req, res) => {
 // Login User
 router.post('/login', async (req, res) => {
   try {
-    const { email, password, role, region, provider } = req.body;
+    const { email, password, role, region } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Please provide email and password' });
@@ -80,20 +174,25 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const normalizedRole = role || user.role || 'buyer';
-    const normalizedRegion = region || user.region || 'global';
-    const normalizedProvider = provider || (/@gmail\.com$/i.test(user.email) ? 'gmail' : 'email');
+    const normalizedRole = user.role === 'user' ? 'buyer' : (user.role || 'buyer');
+    if (role && role !== normalizedRole) {
+      return res.status(403).json({
+        success: false,
+        message: `This account is registered as ${normalizedRole}. Choose the matching account type to sign in.`
+      });
+    }
 
-    user.role = normalizedRole;
-    user.region = normalizedRegion;
-    user.provider = normalizedProvider;
-    await user.save();
-
-    const token = jwt.sign({ userId: user._id, email: user.email, name: user.name }, JWT_SECRET, { expiresIn: JWT_EXPIRE });
+    const normalizedRegion = user.region || region || 'global';
+    const normalizedProvider = user.provider || (/@gmail\.com$/i.test(user.email) ? 'gmail' : 'email');
+    const token = jwt.sign(
+      { userId: user._id, email: user.email, name: user.name, role: normalizedRole },
+      JWT_SECRET,
+      { expiresIn: JWT_EXPIRE }
+    );
 
     res.json({
       success: true, message: 'Login successful', token,
-      user: { _id: user._id, name: user.name, email: user.email, role: user.role, region: user.region, provider: user.provider }
+      user: { _id: user._id, name: user.name, email: user.email, role: normalizedRole, region: normalizedRegion, provider: normalizedProvider }
     });
   } catch (err) {
     console.error('Login error:', err);

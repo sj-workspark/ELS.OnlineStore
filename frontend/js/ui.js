@@ -17,7 +17,8 @@ if (!window.API_BASE) {
     if (location && location.protocol === 'file:') {
       window.API_BASE = 'http://localhost:8001/api';
     } else if (location && location.protocol && location.hostname) {
-      const port = location.port ? `:${location.port}` : '';
+      const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
+      const port = isLocalHost ? ':8001' : (location.port ? `:${location.port}` : '');
       window.API_BASE = `${location.protocol}//${location.hostname}${port}/api`;
     } else {
       window.API_BASE = 'http://localhost:8001/api';
@@ -342,7 +343,6 @@ function acceptSuggestedCategory() {
 }
 
 function updateAddProductButtonState() {
-<<<<<<< HEAD:frontend/js/ui.js
   const btn = document.getElementById('add-product-btn');
   const draftBtn = document.getElementById('save-draft-btn');
   const statusEl = document.getElementById('product-publish-status');
@@ -361,13 +361,6 @@ function updateAddProductButtonState() {
       : 'Add payout details in store setup to enable direct publishing.';
     statusEl.className = payoutReady ? 'text-xs text-emerald-600 mt-3' : 'text-xs text-slate-500 mt-3';
   }
-=======
-  const saveDraftBtn = document.getElementById('save-draft-btn');
-  const publishBtn = document.getElementById('publish-product-btn');
-  const valid = validateOpenStoreForm();
-  if (saveDraftBtn) { saveDraftBtn.disabled = !valid; saveDraftBtn.style.opacity = valid ? '1' : '0.6'; }
-  if (publishBtn) { publishBtn.disabled = !valid; publishBtn.style.opacity = valid ? '1' : '0.6'; }
->>>>>>> zohan-work:js/ui.js
 }
 
 // Toggle button loading state: adds small spinner and disables button
@@ -486,7 +479,8 @@ async function handleLogin(e) {
     };
 
     persistAuthSession(userPayload, data.token, rememberMe);
-    enterApp();
+    await syncGuestCartToAccount();
+    enterApp(getPostAuthPage());
   } catch (err) {
     console.error('Login error:', err);
     const attempted = window.API_BASE || 'http://localhost:8001/api';
@@ -504,7 +498,7 @@ async function handleRegister(e) {
   const password = document.getElementById('reg-pass').value;
   const confirmPassword = document.getElementById('reg-confirm-pass').value;
   const rememberMe = Boolean(document.getElementById('remember-register')?.checked);
-  const role = 'buyer';
+  const role = document.getElementById('reg-role')?.value || 'buyer';
   const region = 'global';
   const provider = /@gmail\.com$/i.test(email) ? 'gmail' : 'email';
 
@@ -555,8 +549,9 @@ async function handleRegister(e) {
     };
 
     persistAuthSession(userPayload, data.token, rememberMe);
+    await syncGuestCartToAccount();
     showToast('Account created successfully!', 'success');
-    enterApp();
+    enterApp(getPostAuthPage());
   } catch (err) {
     console.error('Register error:', err);
     const attempted = window.API_BASE || 'http://localhost:8001/api';
@@ -567,11 +562,73 @@ async function handleRegister(e) {
   }
 }
 
+function getAuthToken() {
+  return localStorage.getItem('els_token') || sessionStorage.getItem('els_token') || '';
+}
+
+function isAuthenticated() {
+  return Boolean(getAuthToken()) && currentUser.role !== 'guest';
+}
+
+function updateAuthControls() {
+  const guestSignIn = document.getElementById('guest-signin-button');
+  const avatar = document.getElementById('user-avatar');
+  const signedIn = isAuthenticated();
+  if (guestSignIn) guestSignIn.classList.toggle('hidden', signedIn);
+  if (avatar) {
+    avatar.classList.toggle('hidden', !signedIn);
+    avatar.title = signedIn ? 'Edit profile' : '';
+  }
+}
+
+function showAuthScreen({ tab = 'login', role, returnPage } = {}) {
+  if (returnPage) sessionStorage.setItem('els_auth_return_page', returnPage);
+  document.getElementById('main-app')?.classList.add('hidden');
+  document.getElementById('auth-screen')?.classList.remove('hidden');
+  if (role) {
+    const roleInput = document.getElementById(tab === 'register' ? 'reg-role' : 'login-role');
+    if (roleInput) roleInput.value = role;
+  }
+  switchAuthTab(tab);
+}
+
+function continueAsGuest() {
+  sessionStorage.removeItem('els_auth_return_page');
+  currentUser = { name: 'Guest', email: '', role: 'guest' };
+  window.currentUser = currentUser;
+  updateAuthControls();
+  enterApp('home');
+  showToast('Browsing as a guest. Sign in to order or access rider deliveries.');
+}
+
+function requireAuthentication(returnPage = 'home', requiredRole = null) {
+  if (isAuthenticated()) {
+    if (requiredRole && currentUser.role !== requiredRole) {
+      showToast(`Sign in with a ${requiredRole === 'delivery' ? 'Delivery Partner' : requiredRole} account to continue.`, 'error');
+      return false;
+    }
+    return true;
+  }
+
+  showAuthScreen({ role: requiredRole || undefined, returnPage });
+  showToast(requiredRole === 'delivery'
+    ? 'Sign in with a Delivery Partner account to access rider deliveries.'
+    : 'Please sign in to continue.');
+  return false;
+}
+
+function getPostAuthPage() {
+  const page = sessionStorage.getItem('els_auth_return_page') || 'home';
+  sessionStorage.removeItem('els_auth_return_page');
+  return page;
+}
+
 function enterApp(targetPage = 'home') {
   const authScreen = document.getElementById('auth-screen');
   const mainApp = document.getElementById('main-app');
   if (authScreen) authScreen.classList.add('hidden');
   if (mainApp) mainApp.classList.remove('hidden');
+  updateAuthControls();
   const avatar = document.getElementById('user-avatar');
   if (avatar) avatar.textContent = (currentUser.name || currentUser.email || 'U').charAt(0).toUpperCase();
   lucide.createIcons();
@@ -583,7 +640,7 @@ function enterApp(targetPage = 'home') {
   } else {
     goTo(targetPage);
   }
-  showToast('Welcome, ' + (currentUser.name || currentUser.email) + '!');
+  if (currentUser.role !== 'guest') showToast('Welcome, ' + (currentUser.name || currentUser.email) + '!');
 }
 
 function handleLogout() {
@@ -593,6 +650,7 @@ function handleLogout() {
   sessionStorage.removeItem('els_user');
   currentUser = { name: 'User', email: '' };
   window.currentUser = currentUser;
+  updateAuthControls();
   
   document.getElementById('main-app').classList.add('hidden');
   document.getElementById('auth-screen').classList.remove('hidden');
@@ -611,7 +669,24 @@ function handleLogout() {
 }
 
 function goTo(page) {
+  if (page === 'login') {
+    showAuthScreen();
+    return;
+  }
   if (page === 'open-store') page = 'merchant';
+  const authenticatedPages = new Set([
+    'merchant', 'my-store', 'orders', 'payment', 'profile',
+    'messages', 'notifications-full', 'logistics'
+  ]);
+  if (page === 'logistics' && !isAuthenticated()) {
+    if (!requireAuthentication(page, 'delivery')) return;
+  } else if (authenticatedPages.has(page) && !requireAuthentication(page)) {
+    return;
+  }
+  if (page === 'logistics' && !['delivery', 'seller'].includes(currentUser.role)) {
+    showToast('Sign in with a Delivery Partner or Seller account to access logistics.', 'error');
+    return;
+  }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const target = document.getElementById('page-' + page);
   if (target) target.classList.add('active');
@@ -634,13 +709,9 @@ function goTo(page) {
   if (page === 'payment') renderPayment();
   if (page === 'shop') renderShop();
   if (page === 'messages') renderConversations();
-<<<<<<< HEAD:frontend/js/ui.js
   if (page === 'my-store') { if (window.MyStore) window.MyStore.init(); }
   if (page === 'orders') { if (typeof loadBuyerOrders === 'function') loadBuyerOrders(); }
-  window.scrollTo(0, 0);
-=======
   window.scrollTo({ top: 0, behavior: 'smooth' });
->>>>>>> zohan-work:js/ui.js
 }
 
 function toggleSidebar() {
@@ -652,9 +723,7 @@ function toggleSidebar() {
   overlay.classList.toggle('open', !isOpen);
 }
 
-<<<<<<< HEAD:frontend/js/ui.js
 function showToast(msg, type = 'info', duration = 2600) {
-=======
 document.addEventListener('DOMContentLoaded', () => {
   const sidebarToggle = document.getElementById('sidebar-toggle');
   const sidebarOverlay = document.getElementById('sidebar-overlay');
@@ -673,9 +742,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!insideSidebar) toggleSidebar();
   });
 });
-
-function showToast(msg) {
->>>>>>> zohan-work:js/ui.js
   const t = document.getElementById('toast');
   if (!t) return;
   const normalizedType = ['success', 'error', 'loading', 'info'].includes(type) ? type : 'info';
@@ -732,14 +798,9 @@ function initHomeCarousel(images = [], speedPerImage = 6) {
 // Restore session from localStorage on page load
 async function restoreSession() {
 
-<<<<<<< HEAD:frontend/js/ui.js
   const token = localStorage.getItem('els_token') || sessionStorage.getItem('els_token');
   const savedUser = localStorage.getItem('els_user') || sessionStorage.getItem('els_user');
-=======
-  const token = localStorage.getItem('els_token');
-  const userData = localStorage.getItem('els_user');
   const apiBase = window.API_BASE || 'http://localhost:8001/api';
->>>>>>> zohan-work:js/ui.js
 
   if (!token || !savedUser) return false;
 

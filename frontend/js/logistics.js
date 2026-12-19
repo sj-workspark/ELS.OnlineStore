@@ -136,9 +136,16 @@
         }
 
         // --- PART 2: COURIER OPERATIONS PERSPECTIVE ---
-        const genericAvailableOrders = ordersArray.filter(o => o.order_status === 'Pending Logistics');
-        const courierActiveDeliveries = ordersArray.filter(o => o.order_status === 'In Transit' && o.logistics_provider === activeUser.name);
-        const courierCompletedDeliveries = ordersArray.filter(o => o.order_status === 'Delivered' && o.logistics_provider === activeUser.name);
+        const isDeliveryPartner = activeUser.role === 'delivery';
+        const genericAvailableOrders = isDeliveryPartner
+            ? ordersArray.filter(o => o.order_status === 'Pending Logistics')
+            : [];
+        const courierActiveDeliveries = isDeliveryPartner
+            ? ordersArray.filter(o => o.order_status === 'In Transit' && o.logistics_provider === activeUser.name)
+            : [];
+        const courierCompletedDeliveries = isDeliveryPartner
+            ? ordersArray.filter(o => o.order_status === 'Delivered' && o.logistics_provider === activeUser.name)
+            : [];
 
         const calculationLogisticsBalance = courierCompletedDeliveries.reduce((sum, o) => sum + (o.logistics_fee || 0), 0);
         updateTextContent('logistics-balance', `$${calculationLogisticsBalance.toFixed(2)}`);
@@ -148,7 +155,9 @@
         // Render Available Shipments Pool
         const availableContainer = document.getElementById('available-shipments');
         if (availableContainer) {
-            if (!genericAvailableOrders.length) {
+            if (!isDeliveryPartner) {
+                availableContainer.innerHTML = `<p class="text-slate-400 text-center text-xs py-6">Sign in with a Delivery Partner account to view and accept available shipments.</p>`;
+            } else if (!genericAvailableOrders.length) {
                 availableContainer.innerHTML = `<p class="text-slate-400 text-center text-xs py-6">All logistics dispatch lanes currently clear.</p>`;
             } else {
                 availableContainer.innerHTML = genericAvailableOrders.map(order => `
@@ -198,6 +207,7 @@
      * Toggles Interface Scoping Controls Between Merchant Accounts and Dispatch Networks
      */
     function toggleLogisticsRole() {
+        if (!window.requireAuthentication('logistics', 'delivery')) return;
         isLogisticsProviderMode = !isLogisticsProviderMode;
         
         const sellerViewNode = document.getElementById('seller-logistics-view');
@@ -217,6 +227,7 @@
      * Triggers Dispatch Route Allocations
      */
     function requestLogisticsPickup(orderId) {
+        if (!window.requireAuthentication('logistics', 'seller')) return;
         const targetOrder = (window.allOrders || []).find(o => o.order_id === orderId);
         if (targetOrder) {
             targetOrder.order_status = 'Awaiting Pickup';
@@ -229,6 +240,7 @@
      * Locks Transit Contracts to a Delivery Operator
      */
     function acceptShipment(orderId) {
+        if (!window.requireAuthentication('logistics', 'delivery')) return;
         const targetOrder = (window.allOrders || []).find(o => o.order_id === orderId);
         const activeUser = window.currentUser || { name: 'JAS Courier Node' };
 
@@ -283,6 +295,7 @@
      * Executes Final Escrow Release Clearances Upon Delivery Handover Confirmation
      */
     function completeDelivery(orderId) {
+        if (!window.requireAuthentication('logistics', 'delivery')) return;
         const targetOrder = (window.allOrders || []).find(o => o.order_id === orderId);
         if (targetOrder) {
             targetOrder.order_status = 'Delivered';
@@ -717,23 +730,21 @@
     }
 
     function openDeliveryPartnerLogin() {
-        const modal = document.getElementById('deliveryPartnerModal');
-        const loginForm = document.getElementById('delivery-partner-login-form');
-        const registerForm = document.getElementById('delivery-partner-register-form');
-        if (!modal || !loginForm || !registerForm) return;
-        modal.classList.remove('hidden');
-        loginForm.classList.remove('hidden');
-        registerForm.classList.add('hidden');
+        closeDeliveryPartnerModal();
+        if (window.isAuthenticated()) {
+            if (window.currentUser?.role === 'delivery') {
+                window.goTo('logistics');
+                return;
+            }
+            window.handleLogout();
+        }
+        window.showAuthScreen({ role: 'delivery', returnPage: 'logistics' });
     }
 
     function openDeliveryPartnerRegister() {
-        const modal = document.getElementById('deliveryPartnerModal');
-        const loginForm = document.getElementById('delivery-partner-login-form');
-        const registerForm = document.getElementById('delivery-partner-register-form');
-        if (!modal || !loginForm || !registerForm) return;
-        modal.classList.remove('hidden');
-        loginForm.classList.add('hidden');
-        registerForm.classList.remove('hidden');
+        closeDeliveryPartnerModal();
+        if (window.isAuthenticated()) window.handleLogout();
+        window.showAuthScreen({ tab: 'register', role: 'delivery', returnPage: 'logistics' });
     }
 
     function closeDeliveryPartnerModal() {
@@ -754,69 +765,14 @@
         }
     }
 
-    function logisticsCreateUserSession(user) {
-        window.currentUser = window.currentUser || {};
-        window.currentUser.name = user.name;
-        window.currentUser.email = user.email;
-        window.currentUser.phone = user.phone || window.currentUser.phone || '';
-        window.currentUser.region = user.region || window.currentUser.region || '';
-        window.currentUser.logistics_id = user.logistics_id;
-        window.currentUser.role = 'delivery';
-        try { localStorage.setItem('jas_user', JSON.stringify(window.currentUser)); } catch (e) {}
-        updateLogisticsUserInfo();
-        if (typeof renderProfile === 'function') renderProfile();
-    }
-
     function logisticsHandleLogin(event) {
         if (event) event.preventDefault();
-        const email = document.getElementById('logistics-login-email')?.value.trim();
-        const password = document.getElementById('logistics-login-pass')?.value;
-        if (!email || !password) {
-            return showToast('Enter email and password to continue');
-        }
-        const partners = getStoredLogisticsPartners();
-        const partner = partners.find(p => String(p.email).toLowerCase() === email.toLowerCase());
-        if (!partner) {
-            return showToast('This partner is not registered yet. Please register first.');
-        }
-        logisticsCreateUserSession(partner);
-        closeDeliveryPartnerModal();
-        renderLogisticsPartners();
-        if (typeof goTo === 'function') goTo('logistics');
-        showToast('Courier signed in. Your Logistics ID is ' + partner.logistics_id);
+        openDeliveryPartnerLogin();
     }
 
     function logisticsHandleRegister(event) {
         if (event) event.preventDefault();
-        const name = document.getElementById('logistics-register-name')?.value.trim();
-        const email = document.getElementById('logistics-register-email')?.value.trim();
-        const password = document.getElementById('logistics-register-pass')?.value;
-        const phone = document.getElementById('logistics-register-phone')?.value.trim();
-        const region = document.getElementById('logistics-register-region')?.value || 'delivery-hub';
-        if (!name || !email || !password) {
-            return showToast('Please complete all required registration fields');
-        }
-        const logisticsId = `JAS-LG-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-        const newPartner = {
-            name,
-            email,
-            phone: phone || '',
-            region,
-            logistics_id: logisticsId,
-            role: 'delivery'
-        };
-        const partners = getStoredLogisticsPartners();
-        const exists = partners.some(p => String(p.email).toLowerCase() === email.toLowerCase());
-        if (exists) {
-            return showToast('Partner with this email already exists');
-        }
-        partners.push(newPartner);
-        saveLogisticsPartners(partners);
-        logisticsCreateUserSession(newPartner);
-        renderLogisticsPartners();
-        closeDeliveryPartnerModal();
-        if (typeof goTo === 'function') goTo('logistics');
-        showToast('Courier partner registered. Your Logistics ID is ' + logisticsId);
+        openDeliveryPartnerRegister();
     }
 
     function callBuyer(phone) {
@@ -827,14 +783,12 @@
     }
 
     function logisticsLoadPartner(email) {
-        const partners = getStoredLogisticsPartners();
-        const partner = partners.find(p => String(p.email).toLowerCase() === String(email).toLowerCase());
-        if (!partner) {
-            return showToast('Partner not found');
+        if (!window.requireAuthentication('logistics', 'delivery')) return;
+        const user = window.currentUser || {};
+        if (String(user.email).toLowerCase() !== String(email).toLowerCase()) {
+            return showToast('Sign in with this delivery partner account to access its deliveries.', 'error');
         }
-        logisticsCreateUserSession(partner);
-        renderLogisticsPartners();
-        showToast(`Loaded partner ${partner.name}`);
+        updateLogisticsUserInfo();
     }
 
     function trackOrderInLogistics() {
@@ -855,11 +809,6 @@
 
     // Module Setup Initialization
     document.addEventListener('DOMContentLoaded', () => {
-        const loginForm = document.getElementById('login-form');
-        if (loginForm) {
-            loginForm.addEventListener('submit', handleLoginEnhanced);
-        }
-
         updateLogisticsUserInfo();
         renderLogisticsPartners();
         renderLogisticsAlerts();

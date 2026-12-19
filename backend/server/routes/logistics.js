@@ -82,11 +82,14 @@ router.post('/orders/:orderId/accept', auth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Shipment is not awaiting pickup' });
     }
 
+    const courier = await User.findById(req.user.userId).select('name role');
+    if (!courier || courier.role !== 'delivery') {
+      return res.status(403).json({ success: false, message: 'Only a signed-in delivery partner can accept a shipment' });
+    }
+
     if (shipment.buyer_id.toString() === req.user.userId || shipment.seller_id.toString() === req.user.userId) {
       return res.status(403).json({ success: false, message: 'Buyer and seller cannot act as courier' });
     }
-
-    const courier = await User.findById(req.user.userId).select('name');
 
     shipment.status = 'in_transit';
     shipment.courier_id = req.user.userId;
@@ -149,6 +152,11 @@ router.post('/orders/:orderId/update', auth, async (req, res) => {
 
     if (!shipment.courier_id || shipment.courier_id.toString() !== req.user.userId) {
       return res.status(403).json({ success: false, message: 'Only the assigned courier can update this shipment' });
+    }
+
+    const courier = await User.findById(req.user.userId).select('role');
+    if (!courier || courier.role !== 'delivery') {
+      return res.status(403).json({ success: false, message: 'Only a signed-in delivery partner can update a shipment' });
     }
 
     shipment.status = status;
@@ -216,6 +224,11 @@ router.get('/orders/:orderId', auth, async (req, res) => {
 // GET /api/logistics/available — shipments awaiting pickup with no courier assigned
 router.get('/available', auth, async (req, res) => {
   try {
+    const user = await User.findById(req.user.userId).select('role');
+    if (!user || user.role !== 'delivery') {
+      return res.status(403).json({ success: false, message: 'Only signed-in delivery partners can view available shipments' });
+    }
+
     const shipments = await Logistics.find({
       status: 'awaiting_pickup',
       courier_id: { $exists: false }
@@ -234,6 +247,11 @@ router.get('/available', auth, async (req, res) => {
 // GET /api/logistics/mine — shipments where I am the courier
 router.get('/mine', auth, async (req, res) => {
   try {
+    const user = await User.findById(req.user.userId).select('role');
+    if (!user || user.role !== 'delivery') {
+      return res.status(403).json({ success: false, message: 'Only signed-in delivery partners can view courier shipments' });
+    }
+
     const shipments = await Logistics.find({ courier_id: req.user.userId })
       .populate('store_id', 'store_name')
       .sort({ created_at: -1 })
